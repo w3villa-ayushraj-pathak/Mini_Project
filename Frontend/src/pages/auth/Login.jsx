@@ -1,20 +1,27 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { HiEye, HiEyeOff, HiOutlineMail, HiOutlineLockClosed } from "react-icons/hi";
-import { FaGoogle, FaFacebookF } from "react-icons/fa"; 
+import { FaGoogle, FaFacebookF } from "react-icons/fa";
 import { motion } from "framer-motion";
 import toast from "react-hot-toast";
 import { useDispatch } from "react-redux";
 
-import { initializeApp } from "firebase/app";
-import { getAuth, signInWithPopup, GoogleAuthProvider, FacebookAuthProvider } from "firebase/auth";
+import { initializeApp, getApps, getApp } from "firebase/app";
+import {
+  getAuth,
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  GoogleAuthProvider,
+  FacebookAuthProvider
+} from "firebase/auth";
 
 import { loginSuccess } from "../../redux/slices/authSlice";
-import { loginUser, getProfile, socialLoginAPI } from "../../services/auth.service"; 
+import { loginUser, getProfile, socialLoginAPI } from "../../services/auth.service";
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || "mini-770f9.firebaseapp.com",
   projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
   storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
   messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
@@ -22,7 +29,7 @@ const firebaseConfig = {
   measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID
 };
 
-const app = initializeApp(firebaseConfig);
+const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 const auth = getAuth(app);
 
 function Login() {
@@ -39,32 +46,80 @@ function Login() {
     setFormData({ ...formData, [e.target.name]: e.target.value });
   };
 
-  const handleAuthFinalization = async (token, message) => {
+  const handleAuthFinalization = async (token, message, initialUser = null) => {
     localStorage.setItem("token", token);
-    const profile = await getProfile();
+
+    let resolvedUser = initialUser;
+    try {
+      const profile = await getProfile();
+      if (profile?.data?.user) {
+        resolvedUser = profile.data.user;
+      }
+    } catch (err) {
+      console.warn("Could not fetch extra profile, fallback to login user data:", err);
+    }
+
+    if (!resolvedUser) {
+      throw new Error("Unable to retrieve user details.");
+    }
 
     dispatch(
       loginSuccess({
         token,
-        user: profile.data.user,
+        user: resolvedUser,
       })
     );
 
     toast.success(message);
-    
-    if (profile.data.user.role === "admin") {
-      navigate("/admin/dashboard");
+
+    if (resolvedUser.role === "admin") {
+      navigate("/admin/dashboard", { replace: true });
     } else {
-      navigate("/dashboard");
+      navigate("/dashboard", { replace: true });
     }
   };
+
+  // Handle redirect login when returning from social auth redirect
+  useEffect(() => {
+    let isMounted = true;
+    const checkRedirectResult = async () => {
+      try {
+        const result = await getRedirectResult(auth);
+        if (result && isMounted) {
+          setLoading(true);
+          const idToken = await result.user.getIdToken();
+          const backendResponse = await socialLoginAPI(idToken);
+          await handleAuthFinalization(
+            backendResponse.data?.token,
+            backendResponse.message,
+            backendResponse.data?.user
+          );
+        }
+      } catch (error) {
+        console.error("Redirect sign-in error:", error);
+        toast.error(error.response?.data?.message || error.message || "Social login failed");
+      } finally {
+        if (isMounted) setLoading(false);
+      }
+    };
+
+    checkRedirectResult();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     try {
       setLoading(true);
       const loginResponse = await loginUser(formData);
-      await handleAuthFinalization(loginResponse.data.token, loginResponse.message);
+      await handleAuthFinalization(
+        loginResponse.data?.token,
+        loginResponse.message,
+        loginResponse.data?.user
+      );
     } catch (error) {
       toast.error(error.response?.data?.message || "Login Failed");
     } finally {
@@ -81,21 +136,39 @@ function Login() {
     let provider;
     if (providerType === "google") {
       provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: "select_account" });
     } else if (providerType === "facebook") {
       provider = new FacebookAuthProvider();
     }
 
     try {
-      const result = await signInWithPopup(auth, provider);
-      
       setLoading(true);
-      
+      const result = await signInWithPopup(auth, provider);
       const idToken = await result.user.getIdToken();
       const backendResponse = await socialLoginAPI(idToken);
-      await handleAuthFinalization(backendResponse.data.token, backendResponse.message);
+      await handleAuthFinalization(
+        backendResponse.data?.token,
+        backendResponse.message,
+        backendResponse.data?.user
+      );
     } catch (error) {
-      console.error(error);
-      toast.error(error.response?.data?.message || `${providerType} Authentication Failed`);
+      console.error(`${providerType} auth error:`, error);
+      if (error.code === "auth/popup-blocked") {
+        toast.loading("Pop-up blocked by browser. Redirecting to login...", { id: "social-redirect", duration: 3000 });
+        try {
+          await signInWithRedirect(auth, provider);
+          return;
+        } catch (redirectError) {
+          console.error("Redirect fallback error:", redirectError);
+          toast.error("Popup blocked. Please allow popups for this site in your browser address bar.", { id: "social-redirect" });
+        }
+      } else if (error.code === "auth/popup-closed-by-user") {
+        toast.error("Sign-in window closed before completing.");
+      } else if (error.code === "auth/unauthorized-domain") {
+        toast.error("Domain is not authorized in Firebase Console.");
+      } else {
+        toast.error(error.response?.data?.message || error.message || `${providerType} Authentication Failed`);
+      }
     } finally {
       setLoading(false);
     }
@@ -108,11 +181,11 @@ function Login() {
       <div className="absolute inset-0 bg-[linear-gradient(to_right,#0f0f0f_1px,transparent_1px),linear-gradient(to_bottom,#0f0f0f_1px,transparent_1px)] bg-[size:4rem_4rem] [mask-image:radial-gradient(ellipse_60%_50%_at_50%_50%,#000_70%,transparent_100%)] pointer-events-none" />
 
       <div className="relative w-full max-w-[440px] bg-zinc-950/40 backdrop-blur-2xl border border-zinc-800/80 p-8 sm:p-10 rounded-3xl shadow-[0_0_50px_-12px_rgba(0,0,0,0.7)]">
-        
+
         <div className="flex flex-col items-center mb-8">
           <div className="h-11 w-11 rounded-2xl bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center shadow-lg shadow-emerald-500/20 mb-4">
             <svg className="w-5 h-5 text-zinc-950" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin='round' strokeWidth='2.5' d='M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253' />
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
             </svg>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight bg-gradient-to-r from-white via-zinc-200 to-zinc-400 bg-clip-text text-transparent">
@@ -127,7 +200,7 @@ function Login() {
           <button
             type="button"
             disabled={loading}
-            onClick={(e) => handleSocialAuth("google",e)}
+            onClick={(e) => handleSocialAuth("google", e)}
             className="flex items-center justify-center gap-x-2 bg-zinc-900/50 hover:bg-zinc-900 border border-zinc-800 disabled:opacity-50 text-zinc-200 text-sm font-semibold py-3 px-4 rounded-xl transition-all cursor-pointer active:scale-[0.98]"
           >
             <FaGoogle className="text-red-400 text-base" />
@@ -136,7 +209,7 @@ function Login() {
           <button
             type="button"
             disabled={loading}
-            onClick={(e) => handleSocialAuth("facebook",e)}
+            onClick={(e) => handleSocialAuth("facebook", e)}
             className="flex items-center justify-center gap-x-2 bg-zinc-900/50 hover:bg-zinc-900 border border-zinc-800 disabled:opacity-50 text-zinc-200 text-sm font-semibold py-3 px-4 rounded-xl transition-all cursor-pointer active:scale-[0.98]"
           >
             <FaFacebookF className="text-blue-500 text-base" />
@@ -160,6 +233,7 @@ function Login() {
               <input
                 name="email"
                 type="email"
+                autoComplete="email"
                 value={formData.email}
                 onChange={handleChange}
                 placeholder="name@domain.com"
@@ -186,6 +260,7 @@ function Login() {
               <input
                 name="password"
                 type={showPassword ? "text" : "password"}
+                autoComplete="current-password"
                 value={formData.password}
                 onChange={handleChange}
                 placeholder="••••••••"
