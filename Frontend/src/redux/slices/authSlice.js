@@ -17,7 +17,11 @@ const authSlice = createSlice({
       state.token = action.payload.token;
       state.isAuthenticated = true;
 
-      localStorage.setItem("token", action.payload.token);
+      if (action.payload.token) {
+        localStorage.setItem("token", action.payload.token);
+      } else {
+        localStorage.removeItem("token");
+      }
     },
 
     logout: (state) => {

@@ -1,20 +1,28 @@
-import { useDispatch, useSelector } from "react-redux";
+import { useDispatch } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { useState } from "react";
 import { logout } from "../redux/slices/authSlice";
 import {getProfile} from '../services/profile.service'
+import { logoutUser } from "../services/auth.service";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faBookOpen, faUser, faRightFromBracket, faChevronDown } from "@fortawesome/free-solid-svg-icons";
 import { useEffect } from "react";
+import toast from "react-hot-toast";
 
 function Navbar() {
-  // const { user } = useSelector((state) => state.auth);
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const [dropdownOpen, setDropdownOpen] = useState(false);
 
-  const handleLogout = () => {
-    localStorage.removeItem("token");
+  const handleLogout = async () => {
+    try {
+      await logoutUser();
+    } catch (error) {
+      console.error("Failed to clear the server session:", error);
+      toast.error("Could not end the server session. Please try again.");
+      return;
+    }
+
     dispatch(logout());
     navigate("/");
   };
@@ -23,15 +31,14 @@ function Navbar() {
   const [userImage, setuserImage] = useState('')
 
   useEffect(() => {
-    fetchUser()
-  }, [])
-  
-  
-  const fetchUser=async ()=>{
-    const response = await getProfile();
-    setuser(response.data.user)
-    setuserImage(response.data.user.profileImage)
-  }
+    const fetchUser = async () => {
+      const response = await getProfile();
+      setuser(response.data.user);
+      setuserImage(response.data.user.profileImage);
+    };
+
+    fetchUser();
+  }, []);
   const userInitial = user?.name ? user.name.charAt(0).toUpperCase() : "";
 
 

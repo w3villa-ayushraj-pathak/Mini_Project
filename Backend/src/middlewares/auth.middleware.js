@@ -1,16 +1,21 @@
-const jwt =require ("jsonwebtoken");
-const User =require ("../models/user.model.js");
-const AppError =require ("../utils/appError.util.js");
-const catchAsync =require ("../utils/catchAsync.util.js");
+const jwt = require("jsonwebtoken");
+const User = require("../models/user.model.js");
+const AppError = require("../utils/appError.util.js");
+const catchAsync = require("../utils/catchAsync.util.js");
 
 const protect = catchAsync(async (req, res, next) => {
   let token;
 
+  // Check Authorization header first (for API clients)
   if (
     req.headers.authorization &&
     req.headers.authorization.startsWith("Bearer ")
   ) {
     token = req.headers.authorization.split(" ")[1];
+  }
+  // Check HttpOnly cookie (for browser OAuth flow)
+  else if (req.cookies?.token) {
+    token = req.cookies.token;
   }
 
   if (!token) {

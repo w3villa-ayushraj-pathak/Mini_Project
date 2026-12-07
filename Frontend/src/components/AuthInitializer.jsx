@@ -1,47 +1,57 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useDispatch } from "react-redux";
 import { loginSuccess, logout } from "../redux/slices/authSlice";
-import { getProfile } from "../services/profile.service";
+import { getMe } from "../services/auth.service";
 
 function AuthInitializer({ children }) {
+  const dispatch = useDispatch();
+  const [isInitializing, setIsInitializing] = useState(true);
 
-    const dispatch = useDispatch();
+  useEffect(() => {
+    let isMounted = true;
 
-    useEffect(() => {
+    const initialize = async () => {
+      try {
+        const response = await getMe();
 
-        const initialize = async () => {
+        if (isMounted && response.success && response.data?.user) {
+          const { user } = response.data;
+          dispatch(
+            loginSuccess({
+              token: localStorage.getItem("token") || "",
+              user,
+            })
+          );
+        }
+      } catch (error) {
+        if (isMounted && localStorage.getItem("token")) {
+          dispatch(logout());
+        }
+        if (error.response?.status !== 401) {
+          console.error("Failed to initialize authentication:", error);
+        }
+      } finally {
+        if (isMounted) {
+          setIsInitializing(false);
+        }
+      }
+    };
 
-            const token = localStorage.getItem("token");
+    initialize();
+    return () => {
+      isMounted = false;
+    };
+  }, [dispatch]);
 
-            if (!token) return;
+  if (isInitializing) {
+    return (
+      <div className="flex justify-center items-center min-h-screen w-full bg-[#050505] text-zinc-100">
+        <div className="h-12 w-12 border-4 border-zinc-800 border-t-emerald-500 rounded-full animate-spin" />
+      </div>
+    );
+  }
 
-            try {
-
-                const response = await getProfile();
-
-                dispatch(
-                    loginSuccess({
-                        token,
-                        user: response.data.user,
-                    })
-                );
-
-            } catch (error) {
-
-                localStorage.removeItem("token");
-
-                dispatch(logout());
-
-            }
-
-        };
-
-        initialize();
-
-    }, []);
-
-    return children;
-
+  return children;
 }
 
 export default AuthInitializer;

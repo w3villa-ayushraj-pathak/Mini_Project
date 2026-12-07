@@ -1,12 +1,11 @@
-const bcrypt =require ("bcryptjs");
-const User =require ("../models/user.model.js");
-const VerificationToken =require ("../models/verificationToken.model.js");
-const AppError =require ("../utils/appError.util.js");
-const catchAsync =require ("../utils/catchAsync.util.js");
-const generateVerificationToken =require ("../utils/generateVerificationToken.util.js");
-const sendVerificationEmail=require('../services/email.service.js')
-const generateToken=require('../utils/generateToken.util.js');
-const admin=require('../config/firebaseAdmin.js')
+const bcrypt = require("bcryptjs");
+const User = require("../models/user.model.js");
+const VerificationToken = require("../models/verificationToken.model.js");
+const AppError = require("../utils/appError.util.js");
+const catchAsync = require("../utils/catchAsync.util.js");
+const generateVerificationToken = require("../utils/generateVerificationToken.util.js");
+const sendVerificationEmail = require("../services/email.service.js");
+const generateToken = require("../utils/generateToken.util.js");
 
 const createAndSaveVerificationToken = async (userId) => {
   await VerificationToken.deleteMany({ userId });
@@ -214,11 +213,20 @@ const getMe = catchAsync(async (req, res) => {
   res.status(200).json({
     success: true,
     message: "Current user fetched successfully",
-    data: req.user,
+    data: {
+      user: req.user,
+    },
   });
 });
 
 const logout = catchAsync(async (req, res) => {
+  const isProduction = process.env.NODE_ENV === "production";
+  res.clearCookie("token", {
+    httpOnly: true,
+    secure: isProduction,
+    sameSite: isProduction ? "none" : "lax",
+    path: "/",
+  });
   res.status(200).json({
     success: true,
     message: "Logged out successfully",
@@ -226,85 +234,4 @@ const logout = catchAsync(async (req, res) => {
 });
 
 
-const socialLogin = catchAsync(async (req, res, next) => {
-  const { idToken } = req.body;
-
-  if (!idToken) {
-    return next(new AppError("Firebase Identity ID Token is required", 400));
-  }
-
-  const decodedToken = await admin.auth.verifyIdToken(idToken);
-  const { email, name, picture, uid, firebase } = decodedToken;
-
-  if (!email) {
-    return next(new AppError("Email access authorization is required from social provider.", 400));
-  }
-
-  const normalizedEmail = email.toLowerCase().trim();
-  let user = await User.findOne({ email: normalizedEmail });
-
-  const providerId = firebase.sign_in_provider; 
-
-  if (!user) {
-    const authProviders = {
-      local: { enabled: false }, // Social users don't use standard local login fields initially
-      google: { id: providerId === "google.com" ? uid : null, email: providerId === "google.com" ? normalizedEmail : null },
-      facebook: { id: providerId === "facebook.com" ? uid : null, email: providerId === "facebook.com" ? normalizedEmail : null }
-    };
-
-    user = await User.create({
-      name: name || normalizedEmail.split("@")[0],
-      email: normalizedEmail,
-      // password: await bcrypt.hash(Math.random().toString(36).slice(-12), 10), 
-      isEmailVerified: true, 
-      authProviders,
-      profileImage: {
-        url: picture || "",
-        publicId: ""
-      }
-    });
-  } else {
-    let structureUpdated = false;
-    
-    if (providerId === "google.com" && !user.authProviders?.google?.id) {
-      user.authProviders.google = { id: uid, email: normalizedEmail };
-      structureUpdated = true;
-    } else if (providerId === "facebook.com" && !user.authProviders?.facebook?.id) {
-      user.authProviders.facebook = { id: uid, email: normalizedEmail };
-      structureUpdated = true;
-    }
-
-    if (!user.isEmailVerified) {
-      user.isEmailVerified = true;
-      structureUpdated = true;
-    }
-
-    if (structureUpdated) {
-      await user.save();
-    }
-  }
-
-  const token = generateToken({
-    userId: user._id,
-    role: user.role,
-  });
-
-  return res.status(200).json({
-    success: true,
-    message: "Social login validation successful",
-    data: {
-      token,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        isEmailVerified: user.isEmailVerified,
-        currentPlan: user.currentPlan,
-      },
-    },
-  });
-});
-
-
-module.exports={signup,verifyEmail,resendVerificationEmail,login,logout,getMe, socialLogin}
+module.exports = { signup, verifyEmail, resendVerificationEmail, login, logout, getMe };

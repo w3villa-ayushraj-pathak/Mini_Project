@@ -1,29 +1,13 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { HiEye, HiEyeOff, HiOutlineMail, HiOutlineLockClosed } from "react-icons/hi";
-import { FaGoogle, FaFacebookF } from "react-icons/fa"; 
+import { FaGoogle, FaFacebookF } from "react-icons/fa";
 import { motion } from "framer-motion";
 import toast from "react-hot-toast";
 import { useDispatch } from "react-redux";
 
-import { initializeApp } from "firebase/app";
-import { getAuth, signInWithPopup, GoogleAuthProvider, FacebookAuthProvider } from "firebase/auth";
-
 import { loginSuccess } from "../../redux/slices/authSlice";
-import { loginUser, getProfile, socialLoginAPI } from "../../services/auth.service"; 
-
-const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID,
-  measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID
-};
-
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
+import { loginUser, getProfile, getGoogleAuthUrl, getFacebookAuthUrl } from "../../services/auth.service";
 
 function Login() {
   const dispatch = useDispatch();
@@ -72,32 +56,23 @@ function Login() {
     }
   };
 
-  const handleSocialAuth = async (providerType, e) => {
+  // Direct OAuth redirect - backend handles everything and sets HttpOnly cookie
+  const handleSocialAuth = (providerType, e) => {
     if (e && typeof e.stopPropagation === "function") {
       e.stopPropagation();
       e.preventDefault();
     }
 
-    let provider;
+    let authUrl;
     if (providerType === "google") {
-      provider = new GoogleAuthProvider();
+      authUrl = getGoogleAuthUrl();
     } else if (providerType === "facebook") {
-      provider = new FacebookAuthProvider();
+      authUrl = getFacebookAuthUrl();
     }
 
-    try {
-      const result = await signInWithPopup(auth, provider);
-      
-      setLoading(true);
-      
-      const idToken = await result.user.getIdToken();
-      const backendResponse = await socialLoginAPI(idToken);
-      await handleAuthFinalization(backendResponse.data.token, backendResponse.message);
-    } catch (error) {
-      console.error(error);
-      toast.error(error.response?.data?.message || `${providerType} Authentication Failed`);
-    } finally {
-      setLoading(false);
+    if (authUrl) {
+      localStorage.removeItem("token");
+      window.location.href = authUrl;
     }
   };
 
@@ -127,7 +102,7 @@ function Login() {
           <button
             type="button"
             disabled={loading}
-            onClick={(e) => handleSocialAuth("google",e)}
+            onClick={(e) => handleSocialAuth("google", e)}
             className="flex items-center justify-center gap-x-2 bg-zinc-900/50 hover:bg-zinc-900 border border-zinc-800 disabled:opacity-50 text-zinc-200 text-sm font-semibold py-3 px-4 rounded-xl transition-all cursor-pointer active:scale-[0.98]"
           >
             <FaGoogle className="text-red-400 text-base" />
@@ -136,7 +111,7 @@ function Login() {
           <button
             type="button"
             disabled={loading}
-            onClick={(e) => handleSocialAuth("facebook",e)}
+            onClick={(e) => handleSocialAuth("facebook", e)}
             className="flex items-center justify-center gap-x-2 bg-zinc-900/50 hover:bg-zinc-900 border border-zinc-800 disabled:opacity-50 text-zinc-200 text-sm font-semibold py-3 px-4 rounded-xl transition-all cursor-pointer active:scale-[0.98]"
           >
             <FaFacebookF className="text-blue-500 text-base" />
